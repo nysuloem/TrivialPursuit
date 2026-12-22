@@ -1,0 +1,24 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {makeRelay}=require('./remote-relay');
+test('isolated TV session authorizes phone, rejects stale or duplicate commands, acknowledges once',()=>{
+ let time=1;const {handle}=makeRelay(()=>time);
+ const {id,stage,remote}=handle('create').body;
+ const view={revision:'one',actions:[{id:'roll'}]};
+ const sync=(v,ack)=>handle('sync',{id,key:stage,view:v,ack});
+ const phone=(action, extra={})=>handle(action,{id,key:remote,...extra});
+ assert.equal(phone('state').status,409);
+ assert.equal(sync(view).body.connected,false);
+ assert.equal(handle('state',{id,key:stage}).status,403);
+ assert.equal(handle('sync',{id,key:remote,view}).status,403);
+ assert.equal(phone('state').body.view.revision,'one');
+ assert.equal(phone('command',{revision:'bad',action:'roll'}).status,409);
+ assert.equal(phone('command',{revision:'one',action:'reset'}).status,409);
+ assert.equal(phone('command',{revision:'one',action:'roll'}).status,200);
+ assert.equal(phone('command',{revision:'one',action:'roll'}).status,409);
+ const result=sync(view).body;
+ assert.equal(result.connected,true);assert.equal(result.command.action,'roll');
+ assert.equal(sync({revision:'two',actions:[]},result.command.id).body.command,null);
+ assert.equal(phone('state').body.pending,false);
+ time+=13000;assert.equal(phone('state').status,409);
+ time+=12*60*60*1000;assert.equal(phone('state').status,404);
+});
