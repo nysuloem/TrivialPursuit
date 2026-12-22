@@ -77,24 +77,80 @@ export default function BoardGame(){
   fit();window.addEventListener('resize',fit);return()=>window.removeEventListener('resize',fit);
  },[game.phase,game.question?.question,game.revealed,error]);
  const effects=useRef(null);
- function effectsContext(){
-  if(!effects.current)effects.current=createAudioCtx();
-  if(effects.current?.state==='suspended')effects.current.resume().catch(()=>{});
-  return effects.current;
- }
- function feedback(correct){try{(correct?playCorrect:playIncorrect)(effectsContext());}catch(e){console.warn('Sound effect unavailable',e);}}
  const audio=useRef(null),controller=useRef(null),speechSerial=useRef(0),alive=useRef(true),lock=useRef(false);
  const team=TEAMS[game.active];
  useEffect(()=>{try{if(!['intro','opening'].includes(game.phase))localStorage.setItem(SAVE,JSON.stringify({...game,phase:game.phase==='pieIntro'?'landing':game.phase,version:1}));}catch{}},[game]);
+ function effectsContext(){
+  return effects.current?.state==='running'?effects.current:null;
+ }
+ // A phone click isn't a user gesture in the TV tab. Unlock the shared
+ // Web Audio context from an actual TV click/keypress, not a remote command.
+ function unlockSound(){
+  if(!effects.current||effects.current.state==='closed'){
+   effects.current=createAudioCtx();
+   if(effects.current)effects.current.onstatechange=()=>{if(alive.current)setSoundReady(effects.current?.state==='running');};
+  }
+  const ctx=effects.current;
+  if(!ctx)return Promise.resolve(null);
+  if(ctx.state==='running'){setSoundReady(true);return Promise.resolve(ctx);}
+  return ctx.resume().then(()=>{const ready=ctx.state==='running';if(alive.current)setSoundReady(ready);return ready?ctx:null;}).catch(()=>{if(alive.current)setSoundReady(false);return null;});
+ }
+ function testSound(){
+  unlockSound().then(ctx=>{if(ctx)playCorrect(ctx);});
+ }
+ useEffect(()=>{
+  const onGesture=()=>{if(!effectsContext())unlockSound();};
+  window.addEventListener('click',onGesture,true);
+  window.addEventListener('keydown',onGesture,true);
+  return()=>{window.removeEventListener('click',onGesture,true);window.removeEventListener('keydown',onGesture,true);};
+ },[]); // eslint-disable-line react-hooks/exhaustive-deps
+ function feedback(correct){try{(correct?playCorrect:playIncorrect)(effectsContext());}catch(e){console.warn('Sound effect unavailable',e);}}
  function stopSpeech(){speechSerial.current++;controller.current?.abort();audio.current?.pause();audio.current=null;if(window.speechSynthesis)window.speechSynthesis.cancel();setSpeaking(false);}
  async function say(text,excited=false){
   stopSpeech();const serial=speechSerial.current;const abort=new AbortController();controller.current=abort;const timeout=setTimeout(()=>abort.abort(),12000);setSpeaking(true);
   let url;
-  try{const r=await fetch(`${process.env.REACT_APP_API_URL||''}/api/tts`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,voice:game.active===0?'onyx':'nova',announcement:excited}),signal:abort.signal});if(!r.ok)throw Error('Speech unavailable');url=URL.createObjectURL(await r.blob());if(serial!==speechSerial.current)return;const a=new Audio(url);audio.current=a;await new Promise((resolve,reject)=>{a.onended=resolve;a.onerror=reject;a.play().catch(reject);});}
-  catch(e){if(serial===speechSerial.current&&alive.current&&window.speechSynthesis){await new Promise(resolve=>{const u=new SpeechSynthesisUtterance(text);u.volume=1;u.pitch=excited?1.3:1;u.rate=excited?1.1:1;u.onend=resolve;u.onerror=resolve;window.speechSynthesis.speak(u);});}}
-  finally{clearTimeout(timeout);if(url)URL.revokeObjectURL(url);if(serial===speechSerial.current&&alive.current)setSpeaking(false);}
+  const current=()=>serial===speechSerial.current&&alive.current;
+  try{
+   const r=await fetch(`${process.env.REACT_APP_API_URL||''}/api/tts`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,voice:game.active===0?'onyx':'nova',announcement:excited}),signal:abort.signal});
+   if(!r.ok)throw Error('Speech unavailable');
+   const bytes=await r.arrayBuffer();clearTimeout(timeout);if(!current())return;
+   // Decode and play narration using the same already-unlocked TV audio
+   // context as dice, answer and wedge sounds. No new autoplay gate per question.
+   const ctx=effectsContext();
+   if(ctx){
+    const decoded=await ctx.decodeAudioData(bytes.slice(0));if(!current())return;
+    const source=ctx.createBufferSource();source.buffer=decoded;source.connect(ctx.destination);
+    await new Promise((resolve,reject)=>{
+     const finish=()=>{try{source.disconnect();}catch{}resolve();};
+     audio.current={pause:()=>{try{source.stop();}catch{}finish();}};
+     source.onended=finish;
+     try{source.start(0);}catch(e){reject(e);}
+    });
+   }else{
+    // Browsers with autoplay already allowed may play without an unlock.
+    url=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+    const a=new Audio(url);
+    await new Promise((resolve,reject)=>{
+     audio.current={pause:()=>{a.pause();resolve();}};
+     a.onended=resolve;a.onerror=reject;a.play().catch(reject);
+    });
+   }
+  }catch(e){
+   if(current()&&window.speechSynthesis){
+    // Local speech fallback is bounded so a blocked browser cannot stall the game.
+    await new Promise(resolve=>{
+     const u=new SpeechSynthesisUtterance(text);u.volume=1;u.pitch=excited?1.3:1;u.rate=excited?1.1:1;
+     let timer=setTimeout(()=>{window.speechSynthesis.cancel();resolve();},2500);
+     const finish=()=>{clearTimeout(timer);resolve();};
+     u.onstart=()=>{clearTimeout(timer);timer=setTimeout(()=>{window.speechSynthesis.cancel();resolve();},45000);};
+     u.onend=finish;u.onerror=finish;
+     audio.current={pause:()=>{window.speechSynthesis.cancel();finish();}};
+     try{window.speechSynthesis.speak(u);}catch{finish();}
+    });
+   }
+  }finally{clearTimeout(timeout);if(url)URL.revokeObjectURL(url);if(current()){audio.current=null;setSpeaking(false);}}
  }
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;speechSerial.current++;controller.current?.abort();audio.current?.pause();effects.current?.close().catch(()=>{});window.speechSynthesis?.cancel();};},[]);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;speechSerial.current++;controller.current?.abort();audio.current?.pause();const ctx=effects.current;effects.current=null;if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{});window.speechSynthesis?.cancel();};},[]);
  // No reading while the box or wedge overlays cover the question.
  useEffect(()=>{
   let cancelled=false;
@@ -273,12 +329,12 @@ export default function BoardGame(){
    if(!['intro','pieIntro','wedgeWin'].includes(game.phase))add('reset',game.phase==='winner'?'Play again':'New game',()=>reset(true),undefined,resetWarning);
  }
  const remote=useRemoteStage(remoteActions,{heading,phase:game.phase,active:game.active,scores:game.scores,wedges:game.wedges.map(w=>w.length),
-   positions:game.positions,roll:game.roll,questionId:game.question?.id||null,
+   soundReady,positions:game.positions,roll:game.roll,questionId:game.question?.id||null,
    question:game.phase==='question'?game.question?.question:null,
    answer:game.phase==='question'&&game.revealed?game.question?.answer:null});
- if(game.phase==='intro')return <main className="box-stage"><h1>Trivial Pursuit</h1><p>A classic game night. Boys versus Girls.</p><div className={opening?'unboxing':'closed-box'}><img className="box-lid" src="/trivial-pursuit-box.webp" alt="Trivial Pursuit game box"/>{opening&&<img className="unboxed-board" src="/trivial-pursuit-board.webp" alt="The game board slides out of the box"/>}{!opening&&<PairCode remote={remote}/>}</div><button className="primary" disabled={opening} onClick={openBox}>{opening?"Let's Play Trivial Pursuit…":'Open the box & play'}</button>{!opening&&!soundReady&&<button className="remote-audio-enable" onClick={()=>{effectsContext();setSoundReady(true);}}>Enable TV sound</button>}{!opening&&<p className="remote-audio-hint">Scan the box to control the game on your phone. If the TV blocks audio, tap Enable TV sound once on the TV.</p>}</main>;
+ if(game.phase==='intro')return <main className="box-stage"><h1>Trivial Pursuit</h1><p>A classic game night. Boys versus Girls.</p><div className={opening?'unboxing':'closed-box'}><img className="box-lid" src="/trivial-pursuit-box.webp" alt="Trivial Pursuit game box"/>{opening&&<img className="unboxed-board" src="/trivial-pursuit-board.webp" alt="The game board slides out of the box"/>}{!opening&&<PairCode remote={remote}/>}</div><button className="primary" disabled={opening} onClick={()=>{unlockSound();openBox();}}>{opening?"Let's Play Trivial Pursuit…":'Open the box & play'}</button>{!opening&&<button className="remote-audio-enable" onClick={testSound}>{soundReady?"TV sound ✓ · Test":"Enable TV sound"}</button>}{!opening&&<p className="remote-audio-hint">Scan the box to control the game on your phone. Tap Enable TV sound once on the TV to hear a test chime.</p>}</main>;
  return <main ref={panelRef} className={`board-game ${game.active===0?'boys-turn':'girls-turn'}`}>
-  <header className="board-header"><div><span className="eyebrow">GAME NIGHT</span><h1>Trivial Pursuit</h1></div><div className="turn-label"><TokenIcon team={game.active}/> {team.name}’ turn</div><div className="remote-stage-header"><button className="quiet" onClick={()=>setPairOpen(v=>!v)}>{remote.connected?"Phone connected ✓":"Pair phone"}</button><button className="quiet" onClick={()=>reset()} disabled={busy||rolling}>New game</button></div></header>{pairOpen&&<aside className="remote-pair-overlay"><PairCode remote={remote} onClose={()=>setPairOpen(false)}/></aside>}
+  <header className="board-header"><div><span className="eyebrow">GAME NIGHT</span><h1>Trivial Pursuit</h1></div><div className="turn-label"><TokenIcon team={game.active}/> {team.name}’ turn</div><div className="remote-stage-header"><button className="quiet" onClick={testSound}>{soundReady?"TV sound ✓":"Enable TV sound"}</button><button className="quiet" onClick={()=>setPairOpen(v=>!v)}>{remote.connected?"Phone connected ✓":"Pair phone"}</button><button className="quiet" onClick={()=>reset()} disabled={busy||rolling}>New game</button></div></header>{pairOpen&&<aside className="remote-pair-overlay"><PairCode remote={remote} onClose={()=>setPairOpen(false)}/></aside>}
   <div className="board-layout"><section className="board-table"><Board game={game} allowed={allowed} onMove={move}/></section>
    <aside className="game-panel"><div className="team-scores">{TEAMS.map((t,i)=><div key={t.name} className={`team-score ${game.active===i?'active-team':''}`}><strong><TokenIcon team={i}/> {t.name}</strong><span>{game.scores[i]} correct</span><PieTracker wedges={game.wedges[i]} team={i}/><small>{game.wedges[i].length} / 6 wedges</small></div>)}</div>
     {error&&<div role="alert" className="error">{error}{game.phase==='landing'&&<button onClick={()=>ask(game.category,game.pie,game.final)} disabled={busy}>Retry question</button>}</div>}
