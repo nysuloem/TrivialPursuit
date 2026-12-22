@@ -103,7 +103,7 @@ export default function BoardGame(){
   window.addEventListener('click',onGesture,true);
   window.addEventListener('keydown',onGesture,true);
   return()=>{window.removeEventListener('click',onGesture,true);window.removeEventListener('keydown',onGesture,true);};
- },[]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[]); // eslint-disable-line
  function feedback(correct){try{(correct?playCorrect:playIncorrect)(effectsContext());}catch(e){console.warn('Sound effect unavailable',e);}}
  function stopSpeech(){speechSerial.current++;controller.current?.abort();audio.current?.pause();audio.current=null;if(window.speechSynthesis)window.speechSynthesis.cancel();setSpeaking(false);}
  async function say(text,excited=false){
