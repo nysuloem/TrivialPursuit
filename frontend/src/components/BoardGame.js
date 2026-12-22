@@ -3,6 +3,7 @@ import React, {useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {getQuestion,markAnswered} from '../api';
 import {BOARD,CATS,COLORS,destinations,rollDie} from './board-rules';
 import './BoardGame.css';
+import {useRemoteStage,PairCode} from './RemoteControl';
 const TEAMS=[{name:'Boys',token:'👦',color:'#429bf5'},{name:'Girls',token:'👧',color:'#ec78b2'}];
 function TokenIcon({team=0,x,y}){const girl=team===1;return <svg x={x} y={y} width="40" height="40" viewBox="0 0 40 40" aria-label={girl?'Girl token':'Boy token'} role="img"><path d={girl?'M8 22C5 3 34 0 33 24L35 31H5Z':'M8 20V12C8 0 33 1 32 17L29 22Z'} fill={girl?'#613d2d':'#59442b'}/><path d="M6 40Q8 27 20 27Q33 27 35 40" fill={girl?'#ffafd4':'#9bd3ff'}/><ellipse cx="20" cy="18" rx="10" ry="12" fill="#f5c9a1"/><path d={girl?'M10 13Q17 14 23 6Q27 12 31 14L29 7 18 4 10 8Z':'M10 13L12 7 23 5 30 10 28 13 20 9 15 13Z'} fill={girl?'#613d2d':'#59442b'}/><circle cx="16" cy="19" r="1.2" fill="#382a27"/><circle cx="24" cy="19" r="1.2" fill="#382a27"/><path d="M16 24Q20 27 24 24" fill="none" stroke="#ab6254" strokeWidth="1.4"/></svg>;}
 function Die({value}){const patterns={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};return <span className="die-face" role="img" aria-label={`Dice: ${value}`}>{Array.from({length:9},(_,i)=><i key={i} style={{visibility:patterns[value].includes(i)?'visible':'hidden'}}/>)}</span>;}
@@ -44,17 +45,18 @@ function Board({game,allowed,onMove,mini=false}){
       {node.id[0]==='r'?<path d={cellPath(+node.id.slice(1))} fill={lit?fill:'transparent'} stroke={lit?'#fffbd2':'#0c2330'} strokeWidth={lit?7:0}/>:<rect x={node.x-28} y={node.y-27} width="56" height="54" transform={`rotate(${node.angle*180/Math.PI},${node.x},${node.y})`} fill={lit?fill:'transparent'} stroke={lit?'#fffbd2':'#0c2330'} strokeWidth={lit?7:0}/>}
       {node.kind==='pie'&&<g opacity={lit?1:0}><circle cx={node.x} cy={node.y} r="25" fill="#142733" stroke="#f1e9c9" strokeWidth="2"/>{Array.from({length:6},(_,j)=><line key={j} x1={node.x} y1={node.y} x2={node.x+23*Math.cos(j*Math.PI/3)} y2={node.y+23*Math.sin(j*Math.PI/3)} stroke="#eee" strokeWidth="2"/>)}</g>}
       {node.kind==='roll'&&lit&&<text x={node.x} y={node.y+13} textAnchor="middle" fill="#183140" fontSize="39">⚄</text>}
-      {lit&&<circle cx={node.x} cy={node.y} r="9" fill="white" stroke="#26363c" strokeWidth="2"/>}
+      {lit&&<g pointerEvents="none"><circle cx={node.x} cy={node.y} r="20" fill="#112230" stroke="#fff" strokeWidth="2"/><text className="remote-number" x={node.x} y={node.y+10} textAnchor="middle">{allowed.indexOf(node.id)+1}</text></g>}
     </g>;
   })}
   <g {...accessible(BOARD.hub)} className={targets.has('hub')?'board-space legal-space':'board-space'}><circle cx="500" cy="500" r="92" fill="transparent" stroke={targets.has('hub')?'#fffbd2':'#233d4a'} strokeWidth={targets.has('hub')?7:0}/>
-    {false&&CATS.map((c,i)=><path key={c} d={`M500 500 L${arc(84,i*Math.PI/3)} A84 84 0 0 1 ${arc(84,(i+1)*Math.PI/3)} Z`} fill={COLORS[c]} stroke="#f0eee3" strokeWidth="2"/>)}</g>
+    {targets.has("hub")&&<g pointerEvents="none"><circle cx="500" cy="500" r="22" fill="#112230" stroke="#fff" strokeWidth="2"/><text className="remote-number" x="500" y="510" textAnchor="middle">{allowed.indexOf("hub")+1}</text></g>}{false&&CATS.map((c,i)=><path key={c} d={`M500 500 L${arc(84,i*Math.PI/3)} A84 84 0 0 1 ${arc(84,(i+1)*Math.PI/3)} Z`} fill={COLORS[c]} stroke="#f0eee3" strokeWidth="2"/>)}</g>
   {game.positions.map((id,i)=>{const n=BOARD[id],t=TEAMS[i];const together=game.positions[0]===game.positions[1];const x=n.x+(together?(i===0?-24:24):0);return <g key={i} className="board-token" pointerEvents="none" style={{transform:`translate(${x}px,${n.y}px)`}}><circle r="27" fill={t.color} stroke="#fff" strokeWidth="4"/><TokenIcon team={i} x={-20} y={-20}/>{game.active===i&&<circle r="34" fill="none" stroke="#fff" strokeWidth="3"/>}</g>;})}
  </svg>;
 }
 export default function BoardGame(){
  const [game,setGame]=useState(restore),[busy,setBusy]=useState(false),[error,setError]=useState(''),[opening,setOpening]=useState(false),[rolling,setRolling]=useState(false),[die,setDie]=useState(1),[speaking,setSpeaking]=useState(false);
  const panelRef=useRef(null);
+ const [pairOpen,setPairOpen]=useState(false),[soundReady,setSoundReady]=useState(false);
  useLayoutEffect(()=>{
   const root=panelRef.current;if(!root)return;
   const fit=()=>{
@@ -214,10 +216,69 @@ export default function BoardGame(){
     return {...g,wedges,phase:'wedgeWin',afterCelebrate:'board',celebrateCategory:category,final:false,pie:false,steal:false,stealFrom:null,roll:null};
   });
  }
- function reset(){if(window.confirm('Start a new game? This clears the current board and wedges.')){stopSpeech();localStorage.removeItem(SAVE);setGame(fresh());setError('');}}
- if(game.phase==='intro')return <main className="box-stage"><h1>Trivial Pursuit</h1><p>A classic game night. Boys versus Girls.</p><div className={opening?'unboxing':'closed-box'}><img className="box-lid" src="/trivial-pursuit-box.webp" alt="Trivial Pursuit game box"/>{opening&&<img className="unboxed-board" src="/trivial-pursuit-board.webp" alt="The game board slides out of the box"/>}</div><button className="primary" disabled={opening} onClick={openBox}>{opening?"Let's Play Trivial Pursuit…":'Open the box & play'}</button></main>;
+ function reset(confirmed=false){if(confirmed===true||window.confirm('Start a new game? This clears the current board and wedges.')){stopSpeech();localStorage.removeItem(SAVE);setGame(fresh());setError('');}}
+
+ // Expose the same game actions to a paired phone. No question or audio logic runs there.
+ const remoteActions=[];
+ const add=(id,label,run,color,confirm)=>remoteActions.push({id,label,run,color,confirm});
+ const resetWarning='Start a new game? This clears the current board and wedges.';
+ let heading=game.phase==='intro'?'Open the game box':team.name+'’ turn';
+ if(opening)heading='Opening the box…';
+ else if(rolling)heading='Rolling…';
+ else if(busy)heading='Finding or saving your question…';
+ else if(game.phase==='move')heading='Move '+game.roll+' spaces — match the numbers on TV';
+ else if(game.phase==='rolloff'||game.phase==='rolloffResult')heading='Who goes first?';
+ else if(game.phase==='question')heading=game.revealed?'Judge the answer':'Question · '+game.category;
+ else if(game.phase==='pieIntro')heading='Pie question coming up…';
+ else if(game.phase==='wedgeWin')heading=team.name+' win a wedge!';
+ else if(game.phase==='winner')heading=team.name+' win!';
+ else if(game.phase==='challengeOffer')heading='Challenge the other team?';
+ else if(game.phase==='challengePick')heading=TEAMS[game.chooserTeam].name+' — choose a pie to discard';
+ else if(game.phase==='stealPick')heading='Choose a pie to steal';
+ else if(game.phase==='category')heading=game.final?'Choose final category':'Choose a category';
+ else if(game.phase==='landing')heading=error?'Question unavailable':'Get the question';
+ if(!busy&&!opening&&!rolling&&!lock.current){
+   switch(game.phase){
+    case 'intro':add('open','Open the box & play',openBox);break;
+    case 'rolloff':add('first','Roll to see who starts',firstRoll);break;
+    case 'rolloffResult':
+      if(game.starter===null)add('first','Tie — roll again',firstRoll);
+      else add('start','Start game — '+TEAMS[game.starter].name+' first',()=>setGame(g=>({...g,active:g.starter,phase:'board'})));
+      break;
+    case 'board':add('roll','Roll die',roll);break;
+    case 'move':allowed.forEach((id,i)=>{
+      const n=BOARD[id],label=n.kind==='hub'?'Centre':n.kind==='roll'?'Roll again':n.category+(n.kind==='pie'?' · pie question':'');
+      add('move:'+id,(i+1)+'. '+label,()=>move(id),COLORS[n.category]);});break;
+    case 'challengeOffer':
+      add('challenge','Challenge!',()=>resolveLanding(game.pendingId,true),'#66bb91');
+      add('no-challenge','No challenge',()=>resolveLanding(game.pendingId,false));break;
+    case 'challengePick':game.wedges[game.removeFrom].forEach(c=>add('discard:'+c,c,()=>removeChallengeWedge(c),COLORS[c]));break;
+    case 'stealPick':game.wedges[game.stealFrom].forEach(c=>add('steal:'+c,c,()=>stealWedge(c),COLORS[c]));break;
+    case 'category':CATS.forEach(c=>add('category:'+c,c,()=>ask(c,false,game.final),COLORS[c]));break;
+    case 'landing':add('question',error?'Retry question':'Get question',()=>ask(game.category,game.pie,game.final));break;
+    case 'question':
+      if(game.question){
+       add('narration',speaking?'Stop voice':'Read question aloud',()=>speaking?stopSpeech():say(game.question.question));
+       if(!game.revealed)add('reveal','Reveal answer',()=>{stopSpeech();setGame(g=>({...g,revealed:true}));});
+       else if(game.pie&&!game.challenge){
+        add('pie-active',team.name+' got it right — win pie!',()=>judgePie(game.active),'#64ce95');
+        add('pie-other',TEAMS[1-game.active].name+' got it right — steal pie!',()=>judgePie(1-game.active),'#6eafff');
+        add('pie-none','Both wrong — no pie',()=>judgePie(null),'#f19898');
+       }else{
+        add('correct','✓ Correct',()=>answer(true),'#64ce95');add('wrong','✕ Incorrect',()=>answer(false),'#f19898');
+       }
+      }break;
+    default:break;
+   }
+   if(!['intro','pieIntro','wedgeWin'].includes(game.phase))add('reset',game.phase==='winner'?'Play again':'New game',()=>reset(true),undefined,resetWarning);
+ }
+ const remote=useRemoteStage(remoteActions,{heading,phase:game.phase,active:game.active,scores:game.scores,wedges:game.wedges.map(w=>w.length),
+   positions:game.positions,roll:game.roll,questionId:game.question?.id||null,
+   question:game.phase==='question'?game.question?.question:null,
+   answer:game.phase==='question'&&game.revealed?game.question?.answer:null});
+ if(game.phase==='intro')return <main className="box-stage"><h1>Trivial Pursuit</h1><p>A classic game night. Boys versus Girls.</p><div className={opening?'unboxing':'closed-box'}><img className="box-lid" src="/trivial-pursuit-box.webp" alt="Trivial Pursuit game box"/>{opening&&<img className="unboxed-board" src="/trivial-pursuit-board.webp" alt="The game board slides out of the box"/>}{!opening&&<PairCode remote={remote}/>}</div><button className="primary" disabled={opening} onClick={openBox}>{opening?"Let's Play Trivial Pursuit…":'Open the box & play'}</button>{!opening&&!soundReady&&<button className="remote-audio-enable" onClick={()=>{effectsContext();setSoundReady(true);}}>Enable TV sound</button>}{!opening&&<p className="remote-audio-hint">Scan the box to control the game on your phone. If the TV blocks audio, tap Enable TV sound once on the TV.</p>}</main>;
  return <main ref={panelRef} className={`board-game ${game.active===0?'boys-turn':'girls-turn'}`}>
-  <header className="board-header"><div><span className="eyebrow">GAME NIGHT</span><h1>Trivial Pursuit</h1></div><div className="turn-label"><TokenIcon team={game.active}/> {team.name}’ turn</div><button className="quiet" onClick={reset} disabled={busy||rolling}>New game</button></header>
+  <header className="board-header"><div><span className="eyebrow">GAME NIGHT</span><h1>Trivial Pursuit</h1></div><div className="turn-label"><TokenIcon team={game.active}/> {team.name}’ turn</div><div className="remote-stage-header"><button className="quiet" onClick={()=>setPairOpen(v=>!v)}>{remote.connected?"Phone connected ✓":"Pair phone"}</button><button className="quiet" onClick={()=>reset()} disabled={busy||rolling}>New game</button></div></header>{pairOpen&&<aside className="remote-pair-overlay"><PairCode remote={remote} onClose={()=>setPairOpen(false)}/></aside>}
   <div className="board-layout"><section className="board-table"><Board game={game} allowed={allowed} onMove={move}/></section>
    <aside className="game-panel"><div className="team-scores">{TEAMS.map((t,i)=><div key={t.name} className={`team-score ${game.active===i?'active-team':''}`}><strong><TokenIcon team={i}/> {t.name}</strong><span>{game.scores[i]} correct</span><PieTracker wedges={game.wedges[i]} team={i}/><small>{game.wedges[i].length} / 6 wedges</small></div>)}</div>
     {error&&<div role="alert" className="error">{error}{game.phase==='landing'&&<button onClick={()=>ask(game.category,game.pie,game.final)} disabled={busy}>Retry question</button>}</div>}
@@ -236,6 +297,6 @@ export default function BoardGame(){
    </aside></div>
   {game.phase==='pieIntro'&&<div className="wedge-intro" style={{'--wedge-color':COLORS[game.category]}}><div className="big-wedge">◀</div><span className="eyebrow">FOR THE WEDGE</span><h1>{game.category}</h1><p><TokenIcon team={game.active}/> {team.name}, get ready.</p></div>}
   {game.phase==='wedgeWin'&&<div className="wedge-celebration" style={{'--wedge-color':COLORS[game.celebrateCategory]}}>{Array.from({length:40},(_,i)=><i className="confetti" key={i} style={{left:`${i*2.5}%`,background:COLORS[KEY_CATEGORIES[i%6]],animationDelay:`${(i%7)*.12}s`,transform:`rotate(${i*37}deg)`}}/>)}<div className="celebration-pie"><PieTracker team={game.active} wedges={game.wedges[game.active]}/></div><span className="eyebrow">PIE WEDGE WON!</span><h1>{team.name} win {game.celebrateCategory}!</h1></div>}
-  {game.phase==='winner'&&<div className="winner-overlay"><h1>{team.name} win!</h1><p>Six wedges. One final answer. Game night champions.</p><button className="primary" onClick={reset}>Play again</button></div>}
+  {game.phase==='winner'&&<div className="winner-overlay"><h1>{team.name} win!</h1><p>Six wedges. One final answer. Game night champions.</p><button className="primary" onClick={()=>reset()}>Play again</button></div>}
  </main>;
 }
