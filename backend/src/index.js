@@ -13,6 +13,7 @@ const FRESH_BANK_RESET_TAG = 'fresh-bank-v3-2026-10-11-post-diversity-reset';
 app.use(cors({ origin: process.env.FRONTEND_URL || '*', credentials: true }));
 app.use(express.json());
 app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date() }));
+app.use('/api/remote', require('./remote-relay').createRouter(express));
 app.use('/api', routes);
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {
