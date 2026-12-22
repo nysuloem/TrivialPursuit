@@ -103,7 +103,7 @@ export default function RemoteControl(){
   return <main className="phone-remote"><header><h1>Game night remote</h1><div className={'remote-status '+(connected?'online':'')}>{connected?'● Connected to TV':'○ Not connected'}</div></header>
     {!creds?<p>Scan the QR code on your TV to connect.</p>:null}
     {error&&<p role="status" className="remote-error">{error}</p>}
-    {view&&<><div className="remote-score">{view.scores.map((s,i)=><span key={i} className={view.active===i?'current':''}><b>{i===0?'Boys':'Girls'}</b><small>{s} correct · {view.wedges[i]} / 6 wedges</small></span>)}</div>
+    {view&&<>{view.soundReady===false&&<p role="status" className="remote-error">TV sound is not unlocked. Tap Enable TV sound on the TV once, then continue here.</p>}<div className="remote-score">{view.scores.map((s,i)=><span key={i} className={view.active===i?'current':''}><b>{i===0?'Boys':'Girls'}</b><small>{s} correct · {view.wedges[i]} / 6 wedges</small></span>)}</div>
       <section className="remote-play"><h2>{view.heading}</h2>{view.question&&<p>{view.question}</p>}{view.answer&&<div className="remote-answer">{view.answer}</div>}
        <div className="remote-actions">{view.actions.filter(a=>a.id!=='reset').map(a=><button key={a.id} style={a.color?{borderLeftColor:a.color}:undefined} disabled={!connected||pending} onClick={()=>send(a)}>{a.label}</button>)}</div>
        {!view.actions.some(a=>a.id!=='reset')&&<p className="remote-wait">Waiting for the TV…</p>}
